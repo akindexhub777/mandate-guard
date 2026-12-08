@@ -4,6 +4,21 @@ import { useEffect, useState } from "react";
 import { decide, sampleVerdict } from "../lib/policy";
 
 const REPO_URL = "https://github.com/akindexhub777/mandate-guard";
+// Secret that identifies this browser as the owner of its mandates (sent to the server, never shown).
+function authHeaders() {
+  let token = "";
+  try {
+    token = localStorage.getItem("mg_owner") || "";
+    if (!token) {
+      const a = new Uint8Array(24);
+      crypto.getRandomValues(a);
+      token = Array.from(a, (b) => b.toString(16).padStart(2, "0")).join("");
+      localStorage.setItem("mg_owner", token);
+    }
+  } catch { /* storage blocked: fall back to a per-load token */ token = token || Math.random().toString(16).slice(2).padEnd(32, "0"); }
+  return { "Content-Type": "application/json", "x-owner-token": token };
+}
+
 const EXPLORER = "https://explorer-studio.genlayer.com";
 const LEVELS = ["continue", "warn", "escalate", "constrain", "revoke"];
 
@@ -73,7 +88,7 @@ export default function Home() {
   async function createMandate() {
     setBusy("mandate"); setError(""); setHistory([]); setDecision("continue");
     try {
-      const res = await fetch("/api/mandate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: mandate, capUsd: parseFloat(cap) }) });
+      const res = await fetch("/api/mandate", { method: "POST", headers: authHeaders(), body: JSON.stringify({ text: mandate, capUsd: parseFloat(cap) }) });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "request failed");
       setMandateId(data.mandateId); setLockedMandate(mandate);
@@ -87,7 +102,7 @@ export default function Home() {
     const amountUsd = parseFloat(form.amount);
     try {
       if (live) {
-        const res = await fetch("/api/review", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mandateId, merchant: form.merchant, item: form.item, amountUsd }) });
+        const res = await fetch("/api/review", { method: "POST", headers: authHeaders(), body: JSON.stringify({ mandateId, merchant: form.merchant, item: form.item, amountUsd }) });
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || "request failed");
         setHistory(data.reviews.map((r) => ({ merchant: r.merchant, item: r.item, cents: r.amount_usd_cents, verdict: r.verdict, over_cap: r.over_cap })));

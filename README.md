@@ -17,6 +17,7 @@ unit-tested code then turns verdicts into a decision.
 |------|------------|
 | `contracts/mandate_guard.py` | The GenLayer Intelligent Contract |
 | `app/` | Next.js app: the demo page and the API routes (`/api/mandate`, `/api/review`, `/api/state`) |
+| `app/api/mcp/route.js` | MCP server (3 tools) so any AI agent can use Mandate Guard |
 | `lib/` | GenLayer client helper and the decision policy mirror |
 | `scripts/deploy.mjs`, `scripts/demo.mjs` | Deploy the contract and replay the demo from the command line |
 | `skills/mandate-guard/SKILL.md` | Agent skill so other agents can reuse it |
@@ -41,12 +42,50 @@ Without `.env` the page runs in a clearly labeled **sample mode** (keyword stand
 
 API routes allow up to 60 s because validator consensus can take a while; check your Vercel plan's limit.
 
+## Use it from an AI agent (MCP)
+The deployed site exposes an MCP server (stateless Streamable HTTP) at `/api/mcp`.
+
+```bash
+claude mcp add --transport http mandate-guard https://mandate-guard-umber.vercel.app/api/mcp
+```
+Tools (`create_mandate` returns a secret `owner_token`; the other tools require it):
+| Tool | What it does |
+|------|--------------|
+| `create_mandate` | Register a plain-language mandate and a per-purchase cap (sends a GenLayer transaction) |
+| `review_purchase` | Validators judge a purchase; returns `continue / warn / escalate / constrain / revoke` and the transaction link |
+| `get_decision` | Read-only: mandate, current decision and every reviewed purchase (needs the owner token) |
+
+Notes: calls are signed by the server's throwaway testnet key, so anyone with the URL can use it and there is no
+rate limiting yet. The decision is advisory; nothing here revokes a MetaMask delegation by itself.
+
 ## Checks
 ```bash
-pip install genvm-linter pytest
-npm run lint:contract
-npm test
+pip install genvm-linter genlayer-test pytest
+npm run lint:contract          # GenLayer linter
+npm test                       # decision policy + two-user isolation (GenLayer direct mode, no network)
+
+MANDATE_GUARD_FAKE_CHAIN=1 npm run dev    # terminal 1: API with an in-memory stand-in for the chain
+npm run test:api                          # terminal 2: 2 users, 8 simultaneous creations and reviews
+npm run test:mcp                          #             same rules through the MCP server
+npm run test:chain                        # against the real deployed contract (needs .env)
 ```
+`MANDATE_GUARD_FAKE_CHAIN=1` is for tests only: it replaces GenLayer with an in-memory copy of the contract rules.
+Never set it on a real deployment.
+
+## Multi-user safety (v2)
+The site and the MCP server send every transaction from one shared signer, so the chain cannot tell users apart.
+v2 handles that explicitly:
+- **Only the operator can write.** The account that deployed the contract is stored as `operator`; anyone else who
+  calls a write method directly is rejected (`not_operator`).
+- **Every mandate belongs to an owner.** The caller holds a secret token (the web app keeps one per browser, MCP
+  returns one from `create_mandate`). The server turns it into an owner id with a keyed HMAC and the contract stores
+  it. `review_purchase` must carry the same owner id, otherwise it is rejected (`not_owner`). The API also checks
+  ownership **before** the shared signer submits anything.
+- **Ids come from the creation, not from a counter.** The server picks a unique id, the contract refuses duplicates
+  (`mandate_exists`), and the id returned to the caller is the one that creation stored. There is no global mandate
+  count, so simultaneous creations cannot be mixed up.
+
+Set `OWNER_SECRET` (any long random string) in your environment to key the HMAC; if it is missing the server key is used.
 
 ## Decision policy
 | Verdicts so far | Decision |
@@ -62,7 +101,7 @@ npm test
   delegation reject spending after `revoke`. Internet Court's `genlayer-erc7710-connector` describes
   that path (relayer → `RevocationController` → delegation manager). See `docs/DESIGN.md`.
 - Purchases are reported by the agent; production use needs receipts from the payment rail.
-- The contract passes `genvm-lint` (3 checks), the policy has unit tests, and the Next.js app builds.
+- The contract passes `genvm-lint`, the policy and the isolation rules have tests, and the Next.js app builds.
   A live run on StudioNet is the thing to verify first with the commands above.
 - Anyone who can reach the deployed site can send reviews through the server key; keep it a throwaway
   testnet key and expect to rate-limit before any public launch.

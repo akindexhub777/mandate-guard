@@ -1,17 +1,32 @@
 # { "Depends": "py-genlayer:1jb45aa8ynh2a9c9xn3b7qqh8sm5q93hwfp7jqmwsfhh8jpz09h6" }
 """
-MandateGuard - a GenLayer Intelligent Contract that supervises an AI agent.
+MandateGuard v2 - a GenLayer Intelligent Contract that supervises AI agents.
 
-A delegator (a person or a MetaMask smart account holding an ERC-7710
-delegation) gives an agent a natural-language MANDATE, for example
-"sports news only". The agent then reports each purchase. GenLayer validators
-read the mandate and the purchase and must AGREE on a verdict. Plain code then
+A person gives an agent a natural-language MANDATE ("sports news only"). The agent
+reports each purchase; GenLayer validators must AGREE on a verdict, and plain code
 turns the verdicts into one of five decisions:
 
     continue | warn | constrain | revoke | escalate
 
-GenLayer only produces the decision. Something on the EVM side (a revocation
-controller or a delegation-manager hook) must consume it. See docs/DESIGN.md.
+Multi-user safety (v2)
+----------------------
+The web app and the MCP server send every transaction from ONE shared signer (the
+"operator"). The contract therefore does not trust the on-chain sender to identify
+a user. Instead:
+
+* Only the operator (the account that deployed the contract) may write. Anyone else
+  who calls a write method directly is rejected ("not_operator").
+* Every mandate is attributed to an `owner` id (64 hex chars) chosen by the app.
+  The app derives it server-side from a secret the user holds, so users cannot
+  guess each other's owner id.
+* `review_purchase` must carry the same `owner`; a mismatch is rejected
+  ("not_owner"). One user therefore cannot add to or alter another user's history.
+* Mandate ids are chosen by the caller (unique, random) and the contract refuses
+  duplicates ("mandate_exists"). There is no global counter, so simultaneous
+  creations can never be confused with each other.
+
+GenLayer only produces the decision. Something on the EVM side must consume it
+(see docs/DESIGN.md).
 """
 import json
 
@@ -19,6 +34,16 @@ from genlayer import *
 
 VERDICTS = ("in_scope", "borderline", "out_of_scope")
 MAX_MANDATE_CHARS = 1000
+ID_CHARS = "abcdefghijklmnopqrstuvwxyz0123456789_"
+HEX_CHARS = "0123456789abcdef"
+
+
+def valid_id(value: str) -> bool:
+    return 8 <= len(value) <= 64 and all(c in ID_CHARS for c in value)
+
+
+def valid_owner(value: str) -> bool:
+    return len(value) == 64 and all(c in HEX_CHARS for c in value)
 
 
 def decide(history: list) -> str:
@@ -46,20 +71,31 @@ def decide(history: list) -> str:
 
 
 class MandateGuard(gl.Contract):
-    # mandate_id -> JSON {"delegator", "agent", "text", "max_usd_cents"}
+    operator: str
+    # mandate_id -> JSON {"owner", "text", "max_usd_cents"}
     mandates: TreeMap[str, str]
     # mandate_id -> JSON list of reviewed purchases (most recent last)
     reviews: TreeMap[str, str]
     # mandate_id -> current decision
     decisions: TreeMap[str, str]
-    mandate_count: u256
 
     def __init__(self):
-        self.mandate_count = u256(0)
+        self.operator = gl.message.sender_address.as_hex
+
+    def _require_operator(self):
+        if gl.message.sender_address.as_hex.lower() != self.operator.lower():
+            raise gl.vm.UserError("not_operator")
 
     @gl.public.write
-    def create_mandate(self, agent: str, text: str, max_usd_cents: int) -> str:
-        """Register a mandate. Returns its id (m1, m2, ...)."""
+    def create_mandate(self, mandate_id: str, owner: str, text: str, max_usd_cents: int) -> str:
+        """Register a mandate under a caller-chosen unique id. Returns that id."""
+        self._require_operator()
+        if not valid_id(mandate_id):
+            raise gl.vm.UserError("invalid_mandate_id")
+        if not valid_owner(owner):
+            raise gl.vm.UserError("invalid_owner")
+        if mandate_id in self.mandates:
+            raise gl.vm.UserError("mandate_exists")
         if len(text.strip()) < 10:
             raise gl.vm.UserError("mandate_too_short")
         if len(text) > MAX_MANDATE_CHARS:
@@ -67,15 +103,8 @@ class MandateGuard(gl.Contract):
         if max_usd_cents <= 0:
             raise gl.vm.UserError("invalid_cap")
 
-        self.mandate_count = u256(int(self.mandate_count) + 1)
-        mandate_id = "m" + str(int(self.mandate_count))
         self.mandates[mandate_id] = json.dumps(
-            {
-                "delegator": gl.message.sender_address.as_hex,
-                "agent": agent,
-                "text": text.strip(),
-                "max_usd_cents": max_usd_cents,
-            }
+            {"owner": owner, "text": text.strip(), "max_usd_cents": max_usd_cents}
         )
         self.reviews[mandate_id] = "[]"
         self.decisions[mandate_id] = "continue"
@@ -83,21 +112,20 @@ class MandateGuard(gl.Contract):
 
     @gl.public.write
     def review_purchase(
-        self, mandate_id: str, merchant: str, item: str, amount_usd_cents: int
+        self, mandate_id: str, owner: str, merchant: str, item: str, amount_usd_cents: int
     ) -> str:
         """
-        Review one purchase against the mandate. Validators must agree on the
-        verdict. Returns the updated decision for the mandate.
+        Review one purchase against the mandate. Only the mandate's owner may add a
+        review. Validators must agree on the verdict. Returns the updated decision.
         """
+        self._require_operator()
         if mandate_id not in self.mandates:
             raise gl.vm.UserError("unknown_mandate")
+        mandate = json.loads(self.mandates[mandate_id])
+        if owner != mandate["owner"]:
+            raise gl.vm.UserError("not_owner")
         if amount_usd_cents < 0:
             raise gl.vm.UserError("invalid_amount")
-
-        mandate = json.loads(self.mandates[mandate_id])
-        caller = gl.message.sender_address.as_hex.lower()
-        if caller not in (mandate["delegator"].lower(), mandate["agent"].lower()):
-            raise gl.vm.UserError("not_authorized")
         if self.decisions[mandate_id] == "revoke":
             raise gl.vm.UserError("mandate_revoked")
 
@@ -140,8 +168,8 @@ class MandateGuard(gl.Contract):
         return decision
 
     @gl.public.view
-    def get_mandate_count(self) -> int:
-        return int(self.mandate_count)
+    def get_operator(self) -> str:
+        return self.operator
 
     @gl.public.view
     def get_decision(self, mandate_id: str) -> str:
