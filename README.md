@@ -34,6 +34,12 @@ npm run dev               # http://localhost:3000, live mode when .env is set
 ```
 Without `.env` the page runs in a clearly labeled **sample mode** (keyword stand-in, not on-chain).
 
+### GenLayer SDK and fees
+`genlayer-js` is pinned to `2.2.0`. GenLayer Studio now enforces a fee policy: every transaction must carry fees and
+the sender needs a balance to cover the deposit. `lib/fees.mjs` asks Studio for a fee estimate before each transaction
+and tops up the throwaway account with `sim_fundAccount` when its balance is low (best effort). Older `genlayer-js`
+1.x clients are rejected by Studio ("EVM tx ... to consensus contract ... was reverted").
+
 ## Deploy on Vercel
 1. Import this repo in Vercel (framework: Next.js, nothing to configure).
 2. Add two environment variables: `GENLAYER_PRIVATE_KEY` (a **throwaway testnet key**, never a real wallet)
@@ -60,7 +66,7 @@ rate limiting yet. The decision is advisory; nothing here revokes a MetaMask del
 
 ## Checks
 ```bash
-pip install genvm-linter genlayer-test pytest
+pip install genvm-linter pytest "genlayer-test==0.29.2"
 npm run lint:contract          # GenLayer linter
 npm test                       # decision policy + two-user isolation (GenLayer direct mode, no network)
 

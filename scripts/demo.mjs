@@ -4,6 +4,7 @@ import { readFileSync, existsSync } from "node:fs";
 import { createClient, createAccount } from "genlayer-js";
 import { studionet } from "genlayer-js/chains";
 import { TransactionStatus } from "genlayer-js/types";
+import { feesForWrite, ensureFunds } from "../lib/fees.mjs";
 
 if (existsSync(".env")) {
   for (const line of readFileSync(".env", "utf8").split("\n")) {
@@ -16,7 +17,9 @@ if (!address || !process.env.GENLAYER_PRIVATE_KEY) { console.error("Run `npm run
 
 const client = createClient({ chain: studionet, account: createAccount(process.env.GENLAYER_PRIVATE_KEY) });
 async function write(functionName, args) {
-  const hash = await client.writeContract({ address, functionName, args, value: 0n });
+  const fees = await feesForWrite(client, { address, functionName, args });
+  if (fees) await ensureFunds(client, client.account?.address, fees.feeValue);
+  const hash = await client.writeContract({ address, functionName, args, value: 0n, ...(fees ? { fees } : {}) });
   const r = await client.waitForTransactionReceipt({ hash, status: TransactionStatus.ACCEPTED, retries: 60 });
   if (r?.txExecutionResultName === "FINISHED_WITH_ERROR") throw new Error(`${functionName} rejected`);
   return hash;

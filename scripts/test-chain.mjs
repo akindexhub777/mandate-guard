@@ -5,6 +5,7 @@ import { readFileSync, existsSync } from "node:fs";
 import { createClient, createAccount, generatePrivateKey } from "genlayer-js";
 import { studionet } from "genlayer-js/chains";
 import { TransactionStatus } from "genlayer-js/types";
+import { feesForWrite, ensureFunds } from "../lib/fees.mjs";
 
 if (existsSync(".env")) for (const l of readFileSync(".env", "utf8").split("\n")) { const [k, ...v] = l.split("="); if (k && v.length && !process.env[k]) process.env[k] = v.join("=").trim(); }
 const address = process.env.MANDATE_GUARD_ADDRESS;
@@ -20,7 +21,9 @@ const id = () => "m_" + randomBytes(9).toString("hex");
 // Returns true if the transaction was accepted AND executed without a contract error.
 async function send(client, functionName, args) {
   try {
-    const hash = await client.writeContract({ address, functionName, args, value: 0n });
+    const fees = await feesForWrite(client, { address, functionName, args });
+    if (fees) await ensureFunds(client, client.account?.address, fees.feeValue);
+    const hash = await client.writeContract({ address, functionName, args, value: 0n, ...(fees ? { fees } : {}) });
     const r = await client.waitForTransactionReceipt({ hash, status: TransactionStatus.ACCEPTED, retries: 90 });
     return r?.txExecutionResultName !== "FINISHED_WITH_ERROR";
   } catch { return false; }
