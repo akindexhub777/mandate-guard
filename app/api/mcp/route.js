@@ -1,7 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { z } from "zod";
-import { getClient, liveConfig, write } from "../../../lib/genlayer";
+import { getClient, liveConfig, write, assertOperator } from "../../../lib/genlayer";
 import { ownerFromToken, newMandateId, newOwnerToken, assertOwner } from "../../../lib/owner";
 
 export const maxDuration = 60;
@@ -29,7 +29,8 @@ function buildServer() {
       const cfg = liveConfig();
       if (!cfg) return fail("Mandate Guard is not configured with a contract on this deployment.");
       try {
-        const { client } = getClient(cfg.key);
+        const { client, account } = getClient(cfg.key);
+        await assertOperator(client, cfg.address, account);
         const ownerToken = newOwnerToken(); // secret returned once; proves ownership later
         const owner = ownerFromToken(ownerToken, process.env.OWNER_SECRET || cfg.key);
         const mandateId = newMandateId();
@@ -59,7 +60,8 @@ function buildServer() {
       const cfg = liveConfig();
       if (!cfg) return fail("Mandate Guard is not configured with a contract on this deployment.");
       try {
-        const { client } = getClient(cfg.key);
+        const { client, account } = getClient(cfg.key);
+        await assertOperator(client, cfg.address, account);
         const owner = ownerFromToken(owner_token, process.env.OWNER_SECRET || cfg.key);
         if (!owner) return fail("invalid owner_token");
         await assertOwner(client.readContract.bind(client), cfg.address, mandate_id, owner); // before the shared signer acts

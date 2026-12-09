@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getClient, liveConfig, write } from "../../../lib/genlayer";
+import { getClient, liveConfig, write, assertOperator } from "../../../lib/genlayer";
 import { ownerFromToken, assertOwner, HttpError } from "../../../lib/owner";
 
 export const maxDuration = 60;
@@ -18,7 +18,8 @@ export async function POST(req) {
   if (!owner) return NextResponse.json({ error: "missing_owner_token" }, { status: 401 });
 
   try {
-    const { client } = getClient(cfg.key);
+    const { client, account } = getClient(cfg.key);
+    await assertOperator(client, cfg.address, account);
     // Attribution is checked BEFORE the shared signer submits a review.
     await assertOwner(client.readContract.bind(client), cfg.address, mandateId, owner);
     const tx = await write(client, cfg.address, "review_purchase", [

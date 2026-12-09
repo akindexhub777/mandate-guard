@@ -91,6 +91,12 @@ v2 handles that explicitly:
   (`mandate_exists`), and the id returned to the caller is the one that creation stored. There is no global mandate
   count, so simultaneous creations cannot be mixed up.
 
+- **One signer, many requests.** Transactions from the shared signer need consecutive nonces. `lib/tx.mjs` queues submissions
+  and retries on a nonce conflict, so simultaneous creations all succeed (`npm run test:api` fires 8 at once; without the queue
+  they fail with `NonceTooLow`, as `npm run test:chain` showed on StudioNet).
+- **Wrong server key is detected.** `/api/state` compares the server signer with the contract operator and the page shows
+  a warning if they differ.
+
 Set `OWNER_SECRET` (any long random string) in your environment to key the HMAC; if it is missing the server key is used.
 
 ## Decision policy

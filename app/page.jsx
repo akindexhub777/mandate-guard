@@ -80,9 +80,10 @@ export default function Home() {
   const [error, setError] = useState("");
   const [evidence, setEvidence] = useState([]);
   const [copied, setCopied] = useState(false);
+  const [keyMismatch, setKeyMismatch] = useState(false);
 
   useEffect(() => {
-    fetch("/api/state").then((r) => r.json()).then((s) => { setLive(!!s.live); setContract(s.contract); }).catch(() => {});
+    fetch("/api/state").then((r) => r.json()).then((s) => { setLive(!!s.live); setContract(s.contract); setKeyMismatch(s.live && s.operatorOk === false); }).catch(() => {});
   }, []);
 
   async function createMandate() {
@@ -153,6 +154,13 @@ export default function Home() {
       <div className="flow">
         <span className="s">Mandate</span>→<span className="s">Agent purchase</span>→<span className="s gl">GenLayer validators</span>→<span className="s">Decision</span>→<span className="s">MetaMask delegation</span>
       </div>
+
+      {keyMismatch && (
+        <div className="err" style={{ margin: "0 0 14px", padding: "12px 14px", border: "1px solid var(--revoke)", borderRadius: 12 }}>
+          Server setup problem: GENLAYER_PRIVATE_KEY is not the account that deployed this contract, so every transaction will be
+          rejected. Set it to the key written to .env by <code>npm run deploy:contract</code>, then redeploy.
+        </div>
+      )}
 
       <div className="grid">
         <div>

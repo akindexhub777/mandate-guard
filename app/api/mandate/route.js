@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getClient, liveConfig, write } from "../../../lib/genlayer";
+import { getClient, liveConfig, write, assertOperator } from "../../../lib/genlayer";
 import { ownerFromToken, newMandateId } from "../../../lib/owner";
 
 export const maxDuration = 60;
@@ -18,7 +18,8 @@ export async function POST(req) {
   if (!owner) return NextResponse.json({ error: "missing_owner_token" }, { status: 401 });
 
   try {
-    const { client } = getClient(cfg.key);
+    const { client, account } = getClient(cfg.key);
+    await assertOperator(client, cfg.address, account);
     // The id is chosen here and enforced unique by the contract: no global counter is involved.
     const mandateId = newMandateId();
     const tx = await write(client, cfg.address, "create_mandate", [mandateId, owner, text.trim().slice(0, 1000), Math.round(capUsd * 100)]);

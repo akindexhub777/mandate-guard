@@ -3,7 +3,6 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { createClient, createAccount, generatePrivateKey } from "genlayer-js";
 import { studionet } from "genlayer-js/chains";
-import { TransactionStatus } from "genlayer-js/types";
 import { feesForDeploy, ensureFunds, balanceOf } from "../lib/fees.mjs";
 
 const key = process.env.GENLAYER_PRIVATE_KEY || generatePrivateKey();
@@ -20,7 +19,7 @@ console.log("balance after funding step:", (await balanceOf(client, account.addr
 
 const hash = await client.deployContract({ code, args: [], leaderOnly: false, ...(fees ? { fees } : {}) });
 console.log("deploy tx:", hash);
-const receipt = await client.waitForTransactionReceipt({ hash, status: TransactionStatus.ACCEPTED, retries: 60 });
+const receipt = await client.waitForTransactionReceipt({ hash, waitUntil: "decided", retries: 60 });
 
 // Receipt shapes differ between genlayer-js versions, so collect every address-like value and probe each one.
 const seen = new Set();
